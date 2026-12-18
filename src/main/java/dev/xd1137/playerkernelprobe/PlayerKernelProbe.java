@@ -15,7 +15,6 @@ import net.raphimc.netminecraft.packet.impl.login.S2CLoginCompressionPacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginDisconnectPacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginGameProfilePacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginHelloPacket;
-import net.raphimc.netminecraft.constants.MCPipeline;
 import net.raphimc.viaproxy.ViaProxy;
 import net.raphimc.viaproxy.plugins.ViaProxyPlugin;
 import net.raphimc.viaproxy.plugins.events.ClientLoggedInEvent;
