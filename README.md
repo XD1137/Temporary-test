@@ -12,11 +12,12 @@ When a player logs in, it records the active client and backend channels, then a
 - does not send a handshake, login packet, or gameplay packet;
 - discards any packets received by the second backend handler;
 - checks after five seconds whether the primary client/backend and secondary backend are all still open;
+- prints the secondary Netty pipeline and packet-registry API before closing the secondary backend; this is the discovery step for the next handshake experiment;
 - closes the secondary backend after the check, and also closes it if the client disconnects.
 
 The probe deliberately does not replace the client channel's `PROXY_CONNECTION_ATTRIBUTE_KEY`. It also copies the client protocol version into the secondary session's private field by reflection instead of calling `setClientVersion()`, because that setter changes the packet registry on the shared client channel.
 
-This is an isolated transport/pipeline experiment, not proof that two fully independent gameplay sessions can share one client.
+The current probe still does not send a Minecraft handshake. It records the installed pipeline and packet-registry API first so the next step can use the exact runtime packet/state API rather than guessing. This is an isolated transport/pipeline experiment, not proof that two fully independent gameplay sessions can share one client.
 
 ## Build
 
