@@ -10,13 +10,17 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.function.Consumer;
 
 public final class PlayerKernelProbe extends ViaProxyPlugin {
 
     @Override
     public void onEnable() {
         System.out.println("[PlayerKernelProbe] Loaded; waiting for a client login.");
-        ViaProxy.EVENT_MANAGER.register(ClientLoggedInEvent.class, event -> inspect(event.getProxyConnection()));
+        ViaProxy.EVENT_MANAGER.register(
+                (Consumer<ClientLoggedInEvent>) event -> inspect(event.getProxyConnection()),
+                ClientLoggedInEvent.class
+        );
     }
 
     private void inspect(final ProxyConnection connection) {
