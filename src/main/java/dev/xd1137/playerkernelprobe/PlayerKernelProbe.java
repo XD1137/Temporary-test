@@ -213,11 +213,19 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                     return;
                 }
 
+                String handshakeHost = backendAddress.getHostString();
+                int handshakePort = backendAddress.getPort();
+                if (!ViaProxy.getConfig().getProxy().shouldRewriteHandshakePacket()
+                        && primary.getClientHandshakeAddress() != null) {
+                    handshakeHost = primary.getClientHandshakeAddress().getHost();
+                    handshakePort = primary.getClientHandshakeAddress().getPort();
+                }
+
                 final C2SHandshakingClientIntentionPacket handshake =
                         new C2SHandshakingClientIntentionPacket(
                                 primary.getClientVersion().getOriginalVersion(),
-                                backendAddress.getHostString(),
-                                backendAddress.getPort(),
+                                handshakeHost,
+                                handshakePort,
                                 IntendedState.STATUS
                         );
                 System.out.println("[PlayerKernelProbe] Sending isolated STATUS handshake: protocol="
@@ -286,11 +294,15 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
         System.out.println("[PlayerKernelProbe] =============================");
     }
 
-    private static Object getSecondaryPacketRegistry(final Channel channel) throws Exception {
-        final Class<?> pipelineClass = Class.forName("net.raphimc.netminecraft.constants.MCPipeline");
-        final Field registryKeyField = pipelineClass.getField("PACKET_REGISTRY_ATTRIBUTE_KEY");
-        final Object registryKey = registryKeyField.get(null);
-        return channel.attr((io.netty.util.AttributeKey) registryKey).get();
+    private static Object getSecondaryPacketRegistry(final Channel channel) {
+        try {
+            final Class<?> pipelineClass = Class.forName("net.raphimc.netminecraft.constants.MCPipeline");
+            final Field registryKeyField = pipelineClass.getField("PACKET_REGISTRY_ATTRIBUTE_KEY");
+            final Object registryKey = registryKeyField.get(null);
+            return channel.attr((io.netty.util.AttributeKey) registryKey).get();
+        } catch (ReflectiveOperationException exception) {
+            throw new IllegalStateException("Could not access the secondary packet registry", exception);
+        }
     }
 
     private static void printChannel(final String label, final Channel channel) {
