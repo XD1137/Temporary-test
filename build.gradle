@@ -1,0 +1,30 @@
+plugins {
+    id "java"
+}
+
+group = "dev.xd1137"
+version = "0.1.0"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Copy the exact ViaProxy runtime jar being tested to libs/ViaProxy.jar.
+    compileOnly files("libs/ViaProxy.jar")
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = "UTF-8"
+    options.release = 21
+}
+
+jar {
+    archiveBaseName = "PlayerKernelProbe"
+}
