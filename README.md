@@ -4,20 +4,20 @@ A disposable ViaProxy plugin for investigating whether a second backend connecti
 
 ## What this probe checks
 
-When a player logs in, it records the active client and backend channels, then attempts one isolated second backend connection:
+When a player logs in, it records the active client and backend channels, then attempts an isolated second backend connection:
 
 - creates a second `ProxyConnection` bound to the same client channel;
 - initializes a separate ViaProxy backend pipeline and Via `UserConnection`;
 - connects to the same backend endpoint as the primary session;
-- does not send a handshake, login packet, or gameplay packet;
-- discards any packets received by the second backend handler;
-- checks after five seconds whether the primary client/backend and secondary backend are all still open;
-- prints the secondary Netty pipeline and packet-registry API before closing the secondary backend; this is the discovery step for the next handshake experiment;
-- closes the secondary backend after the check, and also closes it if the client disconnects.
+- verifies the secondary channel's packet registry, protocol version, and initial connection state;
+- sends a real `C2SHandshakingClientIntentionPacket` with `IntendedState.STATUS`;
+- switches only the secondary session's backend packet registry to `ConnectionState.STATUS` after the handshake write succeeds;
+- sends `C2SStatusRequestPacket`, logs the returned `S2CStatusResponsePacket`, then sends a status ping and waits for the matching pong;
+- closes only the secondary backend after the pong, or after a 15-second timeout; a client disconnect also closes the secondary backend.
 
 The probe deliberately does not replace the client channel's `PROXY_CONNECTION_ATTRIBUTE_KEY`. It also copies the client protocol version into the secondary session's private field by reflection instead of calling `setClientVersion()`, because that setter changes the packet registry on the shared client channel.
 
-The current probe still does not send a Minecraft handshake. It locates the packet registry through `net.raphimc.netminecraft.constants.MCPipeline` and prints the runtime registry API so the next step can use the exact packet/state API rather than guessing. This is an isolated transport/pipeline experiment, not proof that two fully independent gameplay sessions can share one client.
+The STATUS round-trip is intentionally used before attempting LOGIN: it verifies that the secondary connection can independently encode a handshake, change its own protocol state, decode a server response, and complete a ping/pong exchange without authenticating a second player or forwarding packets to the shared client channel. A successful STATUS round-trip is not proof that two fully independent gameplay sessions can share one client.
 
 ## Build
 
