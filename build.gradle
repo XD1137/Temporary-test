@@ -5,12 +5,6 @@ plugins {
 group = "dev.xd1137"
 version = "0.1.0"
 
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
-    }
-}
-
 repositories {
     mavenCentral()
 }
@@ -22,6 +16,7 @@ dependencies {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = "UTF-8"
+    // Keep the plugin compatible with Java 21+ ViaProxy runtimes.
     options.release = 21
 }
 
