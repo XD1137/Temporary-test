@@ -1,21 +1,26 @@
 # PlayerKernelProbe
 
-A deliberately small, disposable ViaProxy plugin used to inspect the live connection model before implementing PlayerKernel.
+A disposable ViaProxy plugin for investigating whether a second backend connection can coexist with the active client session.
 
 ## What this probe checks
 
-When a player logs in, it records:
+When a player logs in, it records the active client and backend channels, then attempts one isolated second backend connection:
 
-- the client-to-proxy channel returned by `ProxyConnection#getC2P()`;
-- the proxy-to-server channel inherited from `NetClient#getChannel()`;
-- whether those channels are distinct and open;
-- the public `ProxyConnection` constructors and relevant connection methods.
+- creates a second `ProxyConnection` bound to the same client channel;
+- initializes a separate ViaProxy backend pipeline and Via `UserConnection`;
+- connects to the same backend endpoint as the primary session;
+- does not send a handshake, login packet, or gameplay packet;
+- discards any packets received by the second backend handler;
+- checks after five seconds whether the primary client/backend and secondary backend are all still open;
+- closes the secondary backend after the check, and also closes it if the client disconnects.
 
-This first probe is observational only. It does not redirect, disconnect, or mutate the player's session.
+The probe deliberately does not replace the client channel's `PROXY_CONNECTION_ATTRIBUTE_KEY`. It also copies the client protocol version into the secondary session's private field by reflection instead of calling `setClientVersion()`, because that setter changes the packet registry on the shared client channel.
+
+This is an isolated transport/pipeline experiment, not proof that two fully independent gameplay sessions can share one client.
 
 ## Build
 
-Use the same ViaProxy JAR that the target proxy actually runs. Place it at:
+Use the exact ViaProxy JAR that the target proxy runs. Place it at:
 
 ```
 libs/ViaProxy.jar
@@ -35,6 +40,4 @@ Copy `PlayerKernelProbe-0.1.0.jar` into ViaProxy's `plugins` directory, start Vi
 
 ## Scope
 
-This is not PlayerKernel and does not change NekoProxy/NekoGate. After the API and channel ownership are confirmed, the next isolated experiment can attempt a second `ProxyConnection` using the same client channel and a separate backend connection.
-
-The repository is disposable. Remove the experiment source and build files after testing.
+This is not PlayerKernel and does not change NekoProxy/NekoGate. The temporary repository is disposable; remove the experiment source and build files after testing.
