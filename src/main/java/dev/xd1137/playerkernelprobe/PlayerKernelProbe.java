@@ -2,6 +2,7 @@ package dev.xd1137.playerkernelprobe;
 
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.SimpleChannelInboundHandler;
 import net.raphimc.netminecraft.packet.Packet;
 import net.raphimc.viaproxy.ViaProxy;
@@ -142,7 +143,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                 }
             });
 
-            secondary.connectToServer(targetAddress, primary.getServerVersion()).addListener(future -> {
+            secondary.connectToServer(targetAddress, primary.getServerVersion()).addListener((ChannelFutureListener) future -> {
                 if (!future.isSuccess()) {
                     System.out.println("[PlayerKernelProbe] SECOND CONNECT FAILED: " + future.cause());
                     return;
