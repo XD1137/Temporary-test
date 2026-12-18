@@ -17,7 +17,7 @@ When a player logs in, it records the active client and backend channels, then a
 
 The probe deliberately does not replace the client channel's `PROXY_CONNECTION_ATTRIBUTE_KEY`. It also copies the client protocol version into the secondary session's private field by reflection instead of calling `setClientVersion()`, because that setter changes the packet registry on the shared client channel.
 
-The current probe still does not send a Minecraft handshake. It records the installed pipeline and packet-registry API first so the next step can use the exact runtime packet/state API rather than guessing. This is an isolated transport/pipeline experiment, not proof that two fully independent gameplay sessions can share one client.
+The current probe still does not send a Minecraft handshake. It locates the packet registry through `net.raphimc.netminecraft.constants.MCPipeline` and prints the runtime registry API so the next step can use the exact packet/state API rather than guessing. This is an isolated transport/pipeline experiment, not proof that two fully independent gameplay sessions can share one client.
 
 ## Build
 
