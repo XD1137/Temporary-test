@@ -184,7 +184,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
         }
 
         try {
-            final Class<?> pipelineClass = Class.forName("net.raphimc.netminecraft.netty.MCPipeline");
+            final Class<?> pipelineClass = Class.forName("net.raphimc.netminecraft.constants.MCPipeline");
             final Field registryKeyField = pipelineClass.getField("PACKET_REGISTRY_ATTRIBUTE_KEY");
             final Object registryKey = registryKeyField.get(null);
             final Object registry = channel.attr((io.netty.util.AttributeKey) registryKey).get();
@@ -194,9 +194,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                 System.out.println("[PlayerKernelProbe] secondaryPacketRegistry="
                         + registry.getClass().getName());
                 Arrays.stream(registry.getClass().getMethods())
-                        .filter(method -> method.getName().matches(
-                                "getState|setState|getPacketId|getPacketClass|getProtocolVersion|registerPacket"))
-                        .sorted(Comparator.comparing(Method::getName))
+                         .sorted(Comparator.comparing(Method::getName))
                         .forEach(method -> System.out.println("[PlayerKernelProbe] registryAPI=" + method));
             }
         } catch (Throwable throwable) {
