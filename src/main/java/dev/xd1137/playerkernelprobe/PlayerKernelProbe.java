@@ -156,6 +156,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                         + (ProxyConnection.fromChannel(clientChannel) == primary));
 
                 secondBackend.eventLoop().schedule(() -> {
+                    inspectSecondaryPipeline(secondBackend);
                     System.out.println("[PlayerKernelProbe] ===== DUAL CHANNEL CHECK =====");
                     System.out.println("[PlayerKernelProbe] sameClientChannel="
                             + (secondary.getC2P() == primary.getC2P()));
@@ -172,6 +173,36 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
             System.out.println("[PlayerKernelProbe] SECOND PROBE FAILED: " + throwable);
             throwable.printStackTrace();
         }
+    }
+
+    private static void inspectSecondaryPipeline(final Channel channel) {
+        System.out.println("[PlayerKernelProbe] ===== SECONDARY PIPELINE =====");
+        for (String name : channel.pipeline().names()) {
+            final io.netty.channel.ChannelHandler handler = channel.pipeline().get(name);
+            System.out.println("[PlayerKernelProbe] pipeline[" + name + "]="
+                    + (handler == null ? "null" : handler.getClass().getName()));
+        }
+
+        try {
+            final Class<?> pipelineClass = Class.forName("net.raphimc.netminecraft.netty.MCPipeline");
+            final Field registryKeyField = pipelineClass.getField("PACKET_REGISTRY_ATTRIBUTE_KEY");
+            final Object registryKey = registryKeyField.get(null);
+            final Object registry = channel.attr((io.netty.util.AttributeKey) registryKey).get();
+            if (registry == null) {
+                System.out.println("[PlayerKernelProbe] secondaryPacketRegistry=null");
+            } else {
+                System.out.println("[PlayerKernelProbe] secondaryPacketRegistry="
+                        + registry.getClass().getName());
+                Arrays.stream(registry.getClass().getMethods())
+                        .filter(method -> method.getName().matches(
+                                "getState|setState|getPacketId|getPacketClass|getProtocolVersion|registerPacket"))
+                        .sorted(Comparator.comparing(Method::getName))
+                        .forEach(method -> System.out.println("[PlayerKernelProbe] registryAPI=" + method));
+            }
+        } catch (Throwable throwable) {
+            System.out.println("[PlayerKernelProbe] packet registry inspection failed: " + throwable);
+        }
+        System.out.println("[PlayerKernelProbe] =============================");
     }
 
     private static void printChannel(final String label, final Channel channel) {
