@@ -4,7 +4,14 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.SimpleChannelInboundHandler;
+import net.raphimc.netminecraft.constants.ConnectionState;
+import net.raphimc.netminecraft.constants.IntendedState;
 import net.raphimc.netminecraft.packet.Packet;
+import net.raphimc.netminecraft.packet.impl.handshaking.C2SHandshakingClientIntentionPacket;
+import net.raphimc.netminecraft.packet.impl.status.C2SStatusPingRequestPacket;
+import net.raphimc.netminecraft.packet.impl.status.C2SStatusRequestPacket;
+import net.raphimc.netminecraft.packet.impl.status.S2CStatusPongResponsePacket;
+import net.raphimc.netminecraft.packet.impl.status.S2CStatusResponsePacket;
 import net.raphimc.viaproxy.ViaProxy;
 import net.raphimc.viaproxy.plugins.ViaProxyPlugin;
 import net.raphimc.viaproxy.plugins.events.ClientLoggedInEvent;
@@ -14,6 +21,7 @@ import net.raphimc.viaproxy.proxy.session.ProxyConnection;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -105,8 +113,28 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
 
                         @Override
                         protected void channelRead0(final ChannelHandlerContext ctx, final Packet packet) {
-                            System.out.println("[PlayerKernelProbe] SECOND backend packet discarded (probe isolation): "
-                                    + packet.getClass().getSimpleName());
+                            if (packet instanceof S2CStatusResponsePacket response) {
+                                System.out.println("[PlayerKernelProbe] SECOND STATUS RESPONSE: " + response.statusJson);
+                                final long pingStartedAt = System.currentTimeMillis();
+                                ctx.writeAndFlush(new C2SStatusPingRequestPacket(pingStartedAt))
+                                        .addListener((ChannelFutureListener) pingFuture -> {
+                                            if (pingFuture.isSuccess()) {
+                                                System.out.println("[PlayerKernelProbe] SECOND STATUS PING SENT.");
+                                            } else {
+                                                System.out.println("[PlayerKernelProbe] SECOND STATUS PING FAILED: "
+                                                        + pingFuture.cause());
+                                                ctx.close();
+                                            }
+                                        });
+                            } else if (packet instanceof S2CStatusPongResponsePacket pong) {
+                                System.out.println("[PlayerKernelProbe] SECOND STATUS PONG RECEIVED: echoed="
+                                        + pong.startTime + " rttMs="
+                                        + (System.currentTimeMillis() - pong.startTime));
+                                ctx.close();
+                            } else {
+                                System.out.println("[PlayerKernelProbe] SECOND unexpected packet: "
+                                        + packet.getClass().getName());
+                            }
                         }
 
                         @Override
@@ -134,7 +162,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
             System.out.println("[PlayerKernelProbe] primaryClientSessionStillOwnsChannel="
                     + (ProxyConnection.fromChannel(clientChannel) == primary));
             System.out.println("[PlayerKernelProbe] Connecting a second backend TCP channel to " + targetAddress
-                    + " without sending a handshake or forwarding packets.");
+                    + " for an isolated STATUS handshake round-trip.");
 
             clientChannel.closeFuture().addListener(ignored -> {
                 final Channel secondChannel = secondary.getChannel();
@@ -155,19 +183,77 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                 System.out.println("[PlayerKernelProbe] primaryClientSessionStillOwnsChannel="
                         + (ProxyConnection.fromChannel(clientChannel) == primary));
 
-                secondBackend.eventLoop().schedule(() -> {
-                    inspectSecondaryPipeline(secondBackend);
-                    System.out.println("[PlayerKernelProbe] ===== DUAL CHANNEL CHECK =====");
-                    System.out.println("[PlayerKernelProbe] sameClientChannel="
-                            + (secondary.getC2P() == primary.getC2P()));
-                    System.out.println("[PlayerKernelProbe] primaryClientOpen=" + clientChannel.isOpen());
-                    System.out.println("[PlayerKernelProbe] primaryBackendOpen=" + primaryBackend.isOpen());
-                    System.out.println("[PlayerKernelProbe] secondaryBackendOpen=" + secondBackend.isOpen());
-                    System.out.println("[PlayerKernelProbe] primarySessionAttributeUnchanged="
-                            + (ProxyConnection.fromChannel(clientChannel) == primary));
-                    System.out.println("[PlayerKernelProbe] =============================");
+                inspectSecondaryPipeline(secondBackend);
+                final Object registry = getSecondaryPacketRegistry(secondBackend);
+                if (registry != null) {
+                    try {
+                        final Method getState = registry.getClass().getMethod("getConnectionState");
+                        final Method getProtocolVersion = registry.getClass().getMethod("getProtocolVersion");
+                        System.out.println("[PlayerKernelProbe] secondaryInitialState=" + getState.invoke(registry));
+                        System.out.println("[PlayerKernelProbe] secondaryProtocolVersion="
+                                + getProtocolVersion.invoke(registry));
+                    } catch (Throwable throwable) {
+                        System.out.println("[PlayerKernelProbe] registry state inspection failed: " + throwable);
+                    }
+                }
+
+                System.out.println("[PlayerKernelProbe] ===== DUAL CHANNEL CHECK =====");
+                System.out.println("[PlayerKernelProbe] sameClientChannel="
+                        + (secondary.getC2P() == primary.getC2P()));
+                System.out.println("[PlayerKernelProbe] primaryClientOpen=" + clientChannel.isOpen());
+                System.out.println("[PlayerKernelProbe] primaryBackendOpen=" + primaryBackend.isOpen());
+                System.out.println("[PlayerKernelProbe] secondaryBackendOpen=" + secondBackend.isOpen());
+                System.out.println("[PlayerKernelProbe] primarySessionAttributeUnchanged="
+                        + (ProxyConnection.fromChannel(clientChannel) == primary));
+                System.out.println("[PlayerKernelProbe] =============================");
+
+                if (!(targetAddress instanceof InetSocketAddress backendAddress)) {
+                    System.out.println("[PlayerKernelProbe] STATUS PROBE ABORTED: backend address is not InetSocketAddress.");
                     secondBackend.close();
-                }, 5, TimeUnit.SECONDS);
+                    return;
+                }
+
+                final C2SHandshakingClientIntentionPacket handshake =
+                        new C2SHandshakingClientIntentionPacket(
+                                primary.getClientVersion().getOriginalVersion(),
+                                backendAddress.getHostString(),
+                                backendAddress.getPort(),
+                                IntendedState.STATUS
+                        );
+                System.out.println("[PlayerKernelProbe] Sending isolated STATUS handshake: protocol="
+                        + handshake.protocolVersion + " address=" + handshake.address + ":" + handshake.port
+                        + " intendedState=" + handshake.intendedState);
+
+                secondBackend.writeAndFlush(handshake).addListener((ChannelFutureListener) handshakeFuture -> {
+                    if (!handshakeFuture.isSuccess()) {
+                        System.out.println("[PlayerKernelProbe] SECOND HANDSHAKE WRITE FAILED: "
+                                + handshakeFuture.cause());
+                        secondBackend.close();
+                        return;
+                    }
+
+                    secondary.setP2sConnectionState(ConnectionState.STATUS);
+                    System.out.println("[PlayerKernelProbe] SECOND HANDSHAKE WRITE SUCCEEDED; registry state="
+                            + ConnectionState.STATUS);
+
+                    secondBackend.writeAndFlush(new C2SStatusRequestPacket())
+                            .addListener((ChannelFutureListener) statusFuture -> {
+                                if (statusFuture.isSuccess()) {
+                                    System.out.println("[PlayerKernelProbe] SECOND STATUS REQUEST SENT.");
+                                } else {
+                                    System.out.println("[PlayerKernelProbe] SECOND STATUS REQUEST FAILED: "
+                                            + statusFuture.cause());
+                                    secondBackend.close();
+                                }
+                            });
+                });
+
+                secondBackend.eventLoop().schedule(() -> {
+                    if (secondBackend.isOpen()) {
+                        System.out.println("[PlayerKernelProbe] SECOND STATUS PROBE TIMEOUT; closing secondary channel.");
+                        secondBackend.close();
+                    }
+                }, 15, TimeUnit.SECONDS);
             });
         } catch (Throwable throwable) {
             System.out.println("[PlayerKernelProbe] SECOND PROBE FAILED: " + throwable);
@@ -184,10 +270,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
         }
 
         try {
-            final Class<?> pipelineClass = Class.forName("net.raphimc.netminecraft.constants.MCPipeline");
-            final Field registryKeyField = pipelineClass.getField("PACKET_REGISTRY_ATTRIBUTE_KEY");
-            final Object registryKey = registryKeyField.get(null);
-            final Object registry = channel.attr((io.netty.util.AttributeKey) registryKey).get();
+            final Object registry = getSecondaryPacketRegistry(channel);
             if (registry == null) {
                 System.out.println("[PlayerKernelProbe] secondaryPacketRegistry=null");
             } else {
@@ -201,6 +284,13 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
             System.out.println("[PlayerKernelProbe] packet registry inspection failed: " + throwable);
         }
         System.out.println("[PlayerKernelProbe] =============================");
+    }
+
+    private static Object getSecondaryPacketRegistry(final Channel channel) throws Exception {
+        final Class<?> pipelineClass = Class.forName("net.raphimc.netminecraft.constants.MCPipeline");
+        final Field registryKeyField = pipelineClass.getField("PACKET_REGISTRY_ATTRIBUTE_KEY");
+        final Object registryKey = registryKeyField.get(null);
+        return channel.attr((io.netty.util.AttributeKey) registryKey).get();
     }
 
     private static void printChannel(final String label, final Channel channel) {
