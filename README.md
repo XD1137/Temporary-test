@@ -1,44 +1,47 @@
 # PlayerKernelProbe
 
-A disposable ViaProxy plugin for investigating whether a second backend connection can coexist with the active client session.
+A disposable ViaProxy plugin for investigating whether an independent second backend session can coexist with the active client session.
 
-## What this probe checks
+## Completed experiments
 
-When a player logs in, it records the active client and backend channels, then attempts an isolated second backend connection:
+### 1. Separate channel model
 
-- creates a second `ProxyConnection` bound to the same client channel;
-- initializes a separate ViaProxy backend pipeline and Via `UserConnection`;
-- connects to the same backend endpoint as the primary session;
-- verifies the secondary channel's packet registry, protocol version, and initial connection state;
-- sends a real `C2SHandshakingClientIntentionPacket` with `IntendedState.STATUS`;
-- switches only the secondary session's backend packet registry to `ConnectionState.STATUS` after the handshake write succeeds;
-- sends `C2SStatusRequestPacket`, logs the returned `S2CStatusResponsePacket`, then sends a status ping and waits for the matching pong;
-- closes only the secondary backend after the pong, or after a 15-second timeout; a client disconnect also closes the secondary backend.
+The initial probe confirmed that ViaProxy's client-to-proxy and proxy-to-server sides are separate Netty channels.
 
-The probe deliberately does not replace the client channel's `PROXY_CONNECTION_ATTRIBUTE_KEY`. It also copies the client protocol version into the secondary session's private field by reflection instead of calling `setClientVersion()`, because that setter changes the packet registry on the shared client channel.
+### 2. Second ProxyConnection and backend pipeline
 
-The STATUS round-trip is intentionally used before attempting LOGIN: it verifies that the secondary connection can independently encode a handshake, change its own protocol state, decode a server response, and complete a ping/pong exchange without authenticating a second player or forwarding packets to the shared client channel. A successful STATUS round-trip is not proof that two fully independent gameplay sessions can share one client.
+The probe created a second `ProxyConnection` bound to the existing client channel, initialized a separate Via backend pipeline and connected a second backend TCP channel. The primary connection's `PROXY_CONNECTION_ATTRIBUTE_KEY` remained unchanged.
 
-## Build
+### 3. Independent STATUS round-trip
 
-Use the exact ViaProxy JAR that the target proxy runs. Place it at:
+The secondary backend completed a real STATUS handshake, received `S2CStatusResponsePacket`, sent a ping, and received the matching pong. This verified independent packet-registry state and a complete STATUS request/response exchange.
 
-```
-libs/ViaProxy.jar
-```
+## Current experiment: isolated offline LOGIN
 
-Then run:
+The current probe now:
 
-```powershell
-gradle clean build
-```
+- creates a separate secondary `ProxyConnection` using the same client channel without replacing the primary session attribute;
+- assigns a generated offline test name (`PKProbeXXXXXXXX`) and the standard `OfflinePlayer:<name>` UUID;
+- stores the login hello and GameProfile on the secondary connection only;
+- sends an independent handshake with `IntendedState.LOGIN`;
+- changes only the secondary backend packet registry to `ConnectionState.LOGIN`;
+- sends a real `C2SLoginHelloPacket` with the generated name and offline UUID;
+- recognizes login compression, login success, login disconnect, and encryption requests;
+- closes the secondary channel after a result or timeout.
 
-The plugin JAR is produced under `build/libs/`.
+The probe deliberately does not call `ProxyConnection.setClientVersion()`, because that setter mutates the packet registry on the shared client channel. It initializes only the secondary connection's private client-version field.
 
-## Run
+### Expected interpretation
 
-Copy `PlayerKernelProbe-0.1.0.jar` into ViaProxy's `plugins` directory, start ViaProxy, and connect one test player. Find the `[PlayerKernelProbe]` lines in the console.
+- `OFFLINE LOGIN PROBE PASS`: the backend accepted the independent offline identity and returned its login-success packet.
+- `SECOND LOGIN REQUIRES SERVER AUTHENTICATION`: the backend requested encryption/session authentication; this offline-only probe stops without fabricating credentials.
+- `SECOND LOGIN DISCONNECT`: the backend rejected the probe identity or login attempt; inspect the server's reason.
+- timeout / decoder error: inconclusive; inspect the log and packet-state handling before drawing conclusions.
 
-## Scope
+## Scope and limitations
 
-This is not PlayerKernel and does not change NekoProxy/NekoGate. The temporary repository is disposable; remove the experiment source and build files after testing.
+A successful LOGIN response does not yet prove that the second session can complete CONFIGURATION or PLAY, nor that packets can be safely routed to the original client. Those are separate experiments.
+
+The current test targets the same backend endpoint as the primary session. The generated offline username is intentionally different to avoid a duplicate-name collision with the already logged-in player.
+
+This repository is disposable. Remove its code files after the PlayerKernel investigation is complete.
