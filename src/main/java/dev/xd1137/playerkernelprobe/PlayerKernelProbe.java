@@ -55,6 +55,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.io.IOException;
@@ -122,6 +123,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
             final AtomicBoolean loginAccepted = new AtomicBoolean();
             final AtomicBoolean playPhaseArmed = new AtomicBoolean();
             final AtomicInteger firstPlayPacketCount = new AtomicInteger();
+            final ConcurrentHashMap<String, LongAdder> unhandledByType = new ConcurrentHashMap<>();
             final ProxyConnection secondary = new ProxyConnection(
                     new Proxy2ServerChannelInitializer(() -> new SimpleChannelInboundHandler<Packet>() {
                         @Override
@@ -238,6 +240,20 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                 } else {
                                     packetDescription = packet.getClass().getName();
                                 }
+                                final String packetTypeKey;
+                                if (packet instanceof UnknownPacket unknown) {
+                                    final PacketRegistry registry = ctx.channel()
+                                            .attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get();
+                                    final MCPackets mappedType = registry == null ? null : MCPackets.getPacket(
+                                            registry.getConnectionState(), PacketDirection.CLIENTBOUND,
+                                            registry.getProtocolVersion(), unknown.packetId);
+                                    packetTypeKey = mappedType == null
+                                            ? "UNKNOWN_ID_0x" + Integer.toHexString(unknown.packetId)
+                                            : mappedType.name();
+                                } else {
+                                    packetTypeKey = packet.getClass().getSimpleName();
+                                }
+                                unhandledByType.computeIfAbsent(packetTypeKey, ignored -> new LongAdder()).increment();
                                 if (firstUnknownPacketLogged.compareAndSet(false, true)) {
                                     System.out.println("[PlayerKernelProbe] SECOND UNHANDLED PACKET (first only): "
                                             + packetDescription
@@ -332,10 +348,17 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
 
                         secondBackend.eventLoop().schedule(() -> {
                             if (secondBackend.isOpen()) {
+                                final String unhandledSummary = unhandledByType.entrySet().stream()
+                                        .sorted((left, right) -> Long.compare(
+                                                right.getValue().sum(), left.getValue().sum()))
+                                        .limit(20)
+                                        .map(entry -> entry.getKey() + "=" + entry.getValue().sum())
+                                        .collect(java.util.stream.Collectors.joining(", "));
                                 System.out.println("[PlayerKernelProbe] Probe summary: loginAccepted="
                                         + loginAccepted.get() + ", firstPlayPacketReceived=" + (firstPlayPacketCount.get() > 0)
                                         + ", unhandledPackets=" + unhandledPacketCount.get()
                                         + ", unknownPackets=" + unknownPacketCount.get()
+                                        + ", unhandledByType={" + unhandledSummary + "}"
                                         + ". Closing secondary channel.");
                                 secondBackend.close();
                             }
