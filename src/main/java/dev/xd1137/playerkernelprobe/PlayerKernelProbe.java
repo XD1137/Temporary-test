@@ -77,6 +77,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                 + (connection.getLoginHelloPacket() == null ? "null" : connection.getLoginHelloPacket().name));
         System.out.println("[PlayerKernelProbe] primaryUserOptionsType="
                 + (connection.getUserOptions() == null ? "null" : connection.getUserOptions().getClass().getName()));
+        dumpViaState("PRIMARY", connection);
 
         System.out.println("[PlayerKernelProbe] ===== CONSTRUCTOR API =====");
         for (Constructor<?> constructor : ProxyConnection.class.getConstructors()) {
@@ -167,6 +168,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                 loginAccepted.set(true);
                                 System.out.println("[PlayerKernelProbe] SECOND LOGIN SUCCESS: server accepted "
                                         + success.name + " uuid=" + success.uuid);
+                                dumpViaState("SECOND_AFTER_LOGIN", secondaryConnectionRef.get());
                                 System.out.println("[PlayerKernelProbe] OFFLINE LOGIN PROBE PASS; entering CONFIGURATION.");
                                 ctx.writeAndFlush(new C2SLoginAcknowledgedPacket()).addListener(f -> {
                                     if (f.isSuccess()) {
@@ -192,6 +194,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                     if (f.isSuccess()) {
                                         secondaryConnectionRef.get().setP2sConnectionState(ConnectionState.PLAY);
                                         playPhaseArmed.set(true);
+                                        dumpViaState("SECOND_AFTER_CONFIG", secondaryConnectionRef.get());
                                         System.out.println("[PlayerKernelProbe] SECOND CONFIG FINISH ACK SENT; registry state=PLAY; awaiting first PLAY packet.");
                                     } else {
                                         System.out.println("[PlayerKernelProbe] SECOND CONFIG FINISH ACK FAILED: " + f.cause());
@@ -272,6 +275,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                         final Channel secondBackend = future.channel();
                         System.out.println("[PlayerKernelProbe] SECOND LOGIN CONNECT SUCCEEDED.");
                         printChannel("second proxy->server", secondBackend);
+                        dumpViaState("SECOND_AFTER_CONNECT", secondary);
                         System.out.println("[PlayerKernelProbe] primarySessionAttributeUnchanged="
                                 + (ProxyConnection.fromChannel(clientChannel) == primary));
 
@@ -333,6 +337,51 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
         } catch (Throwable throwable) {
             System.out.println("[PlayerKernelProbe] SECOND LOGIN PROBE FAILED: " + throwable);
             throwable.printStackTrace();
+        }
+    }
+
+    private static void dumpViaState(final String label, final ProxyConnection connection) {
+        try {
+            final Channel channel = connection.getChannel();
+            final Object registry = channel == null ? null
+                    : channel.attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get();
+            if (registry != null) {
+                System.out.println("[PlayerKernelProbe] REGISTRY " + label + ": class="
+                        + registry.getClass().getName());
+                for (String name : List.of("getProtocolVersion", "getConnectionState")) {
+                    try {
+                        System.out.println("[PlayerKernelProbe] REGISTRY " + label + ": " + name + "="
+                                + registry.getClass().getMethod(name).invoke(registry));
+                    } catch (NoSuchMethodException ignored) {
+                        System.out.println("[PlayerKernelProbe] REGISTRY " + label + ": " + name + "=<unavailable>");
+                    }
+                }
+            } else {
+                System.out.println("[PlayerKernelProbe] REGISTRY " + label + ": null");
+            }
+
+            final Object user = connection.getUserConnection();
+            if (user == null) {
+                System.out.println("[PlayerKernelProbe] VIA " + label + ": userConnection=null");
+                return;
+            }
+            System.out.println("[PlayerKernelProbe] VIA " + label + ": userClass=" + user.getClass().getName()
+                    + " active=" + user.getClass().getMethod("isActive").invoke(user));
+            final Object info = user.getClass().getMethod("getProtocolInfo").invoke(user);
+            for (String name : List.of("protocolVersion", "serverProtocolVersion",
+                    "getClientState", "getServerState")) {
+                try {
+                    System.out.println("[PlayerKernelProbe] VIA " + label + ": " + name + "="
+                            + info.getClass().getMethod(name).invoke(info));
+                } catch (NoSuchMethodException ignored) {
+                    System.out.println("[PlayerKernelProbe] VIA " + label + ": " + name + "=<unavailable>");
+                }
+            }
+            final Object pipeline = info.getClass().getMethod("getPipeline").invoke(info);
+            System.out.println("[PlayerKernelProbe] VIA " + label + ": pipelineClass="
+                    + pipeline.getClass().getName() + " pipeline=" + pipeline);
+        } catch (Throwable throwable) {
+            System.out.println("[PlayerKernelProbe] VIA/REGISTRY " + label + " DIAGNOSTIC FAILED: " + throwable);
         }
     }
 
