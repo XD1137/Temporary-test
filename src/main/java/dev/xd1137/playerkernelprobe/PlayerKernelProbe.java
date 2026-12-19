@@ -4,6 +4,9 @@ import com.mojang.authlib.GameProfile;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelHandler;
+import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.buffer.ByteBuf;
 import io.netty.channel.SimpleChannelInboundHandler;
 import net.raphimc.netminecraft.constants.ConnectionState;
 import net.raphimc.netminecraft.constants.IntendedState;
@@ -137,6 +140,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                     new Proxy2ServerChannelInitializer(() -> new SimpleChannelInboundHandler<Packet>() {
                         @Override
                         public void channelActive(final ChannelHandlerContext ctx) throws Exception {
+                            installPacketTrace(ctx.channel());
                             super.channelActive(ctx);
                             System.out.println("[PlayerKernelProbe] SECOND backend active: id="
                                     + ctx.channel().id().asShortText() + " remote=" + ctx.channel().remoteAddress());
@@ -340,6 +344,51 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
         }
     }
 
+    private static void installPacketTrace(final Channel channel) {
+        try {
+            String viaHandlerName = null;
+            System.out.println("[PlayerKernelProbe] SECOND PIPELINE ORDER:");
+            for (Map.Entry<String, ChannelHandler> entry : channel.pipeline().toMap().entrySet()) {
+                final String name = entry.getKey();
+                final ChannelHandler handler = entry.getValue();
+                System.out.println("[PlayerKernelProbe] PIPELINE " + name + " -> " + handler.getClass().getName());
+                if (handler.getClass().getName().equals("net.raphimc.viaproxy.protocoltranslator.impl.ViaProxyViaCodec")) {
+                    viaHandlerName = name;
+                }
+            }
+            if (viaHandlerName == null) {
+                System.out.println("[PlayerKernelProbe] PACKET TRACE NOT INSTALLED: ViaProxyViaCodec missing.");
+                return;
+            }
+            channel.pipeline().addBefore(viaHandlerName, "playerkernel-trace-before-via", new PacketTraceHandler("BEFORE_VIA"));
+            channel.pipeline().addBefore(MCPipeline.PACKET_CODEC_HANDLER_NAME, "playerkernel-trace-after-via", new PacketTraceHandler("AFTER_VIA"));
+            System.out.println("[PlayerKernelProbe] PACKET TRACE INSTALLED around ViaProxyViaCodec.");
+        } catch (Throwable throwable) {
+            System.out.println("[PlayerKernelProbe] PACKET TRACE INSTALL FAILED: " + throwable);
+        }
+    }
+
+    private static final class PacketTraceHandler extends ChannelInboundHandlerAdapter {
+        private final String label;
+        private final AtomicInteger logged = new AtomicInteger();
+        private PacketTraceHandler(final String label) { this.label = label; }
+        @Override
+        public void channelRead(final ChannelHandlerContext ctx, final Object msg) throws Exception {
+            if (msg instanceof ByteBuf buffer && this.logged.getAndIncrement() < 12) {
+                final int length = buffer.readableBytes();
+                final int previewLength = Math.min(length, 20);
+                final StringBuilder hex = new StringBuilder(previewLength * 3);
+                for (int i = 0; i < previewLength; i++) {
+                    if (i > 0) hex.append(' ');
+                    final int value = buffer.getUnsignedByte(buffer.readerIndex() + i);
+                    if (value < 16) hex.append('0');
+                    hex.append(Integer.toHexString(value));
+                }
+                System.out.println("[PlayerKernelProbe] PACKET TRACE " + this.label + " bytes=" + length + " hex=" + hex);
+            }
+            ctx.fireChannelRead(msg);
+        }
+    }
     private static void dumpViaState(final String label, final ProxyConnection connection) {
         try {
             final Channel channel = connection.getChannel();
