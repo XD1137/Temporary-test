@@ -121,7 +121,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
             final AtomicBoolean firstUnknownPacketLogged = new AtomicBoolean();
             final AtomicBoolean loginAccepted = new AtomicBoolean();
             final AtomicBoolean playPhaseArmed = new AtomicBoolean();
-            final AtomicBoolean firstPlayPacketLogged = new AtomicBoolean();
+            final AtomicInteger firstPlayPacketCount = new AtomicInteger();
             final ProxyConnection secondary = new ProxyConnection(
                     new Proxy2ServerChannelInitializer(() -> new SimpleChannelInboundHandler<Packet>() {
                         @Override
@@ -135,7 +135,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
 
                         @Override
                         protected void channelRead0(final ChannelHandlerContext ctx, final Packet packet) {
-                            if (playPhaseArmed.get() && firstPlayPacketLogged.compareAndSet(false, true)) {
+                            if (playPhaseArmed.get() && firstPlayPacketCount.getAndIncrement() < 20) {
                                 if (packet instanceof UnknownPacket unknown) {
                                     final PacketRegistry registry = ctx.channel()
                                             .attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get();
@@ -161,8 +161,11 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                             + ", enforcesSecureChat=" + login.enforcesSecureChat
                                             + ", unreadBytes=" + login.unreadBytes);
                                 } else {
-                                    System.out.println("[PlayerKernelProbe] SECOND PLAY PHASE PACKET RECEIVED: "
-                                            + packet.getClass().getName());
+                                    final PacketRegistry registry = ctx.channel()
+                                            .attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get();
+                                    System.out.println("[PlayerKernelProbe] SECOND PLAY PACKET #"
+                                            + firstPlayPacketCount.get() + ": " + packet.getClass().getName()
+                                            + ", registryState=" + (registry == null ? null : registry.getConnectionState()));
                                 }
                             }
                             if (packet instanceof S2CLoginCompressionPacket compression) {
@@ -528,7 +531,8 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
         public void channelRead(final ChannelHandlerContext ctx, final Object msg) throws Exception {
             if (this.enabled && msg instanceof ByteBuf buffer && this.logged.getAndIncrement() < 8) {
                 final int length = buffer.readableBytes();
-                final int previewLength = Math.min(length, 12);
+                final int previewLength = Math.min(length,
+                        "AFTER_VIA".equals(this.label) && this.logged.get() == 1 && length <= 128 ? length : 12);
                 final StringBuilder hex = new StringBuilder(previewLength * 3);
                 for (int i = 0; i < previewLength; i++) {
                     if (i > 0) hex.append(' ');
