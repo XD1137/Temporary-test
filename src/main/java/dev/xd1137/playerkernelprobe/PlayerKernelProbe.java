@@ -191,8 +191,6 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                 if (firstUnknownPacketLogged.compareAndSet(false, true)) {
                                     System.out.println("[PlayerKernelProbe] SECOND UNHANDLED PACKET (first only): "
                                             + packet.getClass().getName()
-                                            + "; currentRegistryState="
-                                            + secondaryConnectionRef.get().getServerVersion()
                                             + "; further unhandled packets will be counted silently.");
                                 }
                             }
