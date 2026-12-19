@@ -43,6 +43,7 @@ import java.util.Comparator;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 public final class PlayerKernelProbe extends ViaProxyPlugin {
@@ -121,6 +122,9 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
              */
             final java.util.concurrent.atomic.AtomicReference<ProxyConnection> secondaryConnectionRef =
                     new java.util.concurrent.atomic.AtomicReference<>();
+            final AtomicInteger unknownPacketCount = new AtomicInteger();
+            final AtomicBoolean firstUnknownPacketLogged = new AtomicBoolean();
+            final AtomicBoolean loginAccepted = new AtomicBoolean();
             final ProxyConnection secondary = new ProxyConnection(
                     new Proxy2ServerChannelInitializer(() -> new SimpleChannelInboundHandler<Packet>() {
                         @Override
@@ -143,6 +147,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                         + "serverId=" + encryptionRequest.serverId);
                                 ctx.close();
                             } else if (packet instanceof S2CLoginGameProfilePacket success) {
+                                loginAccepted.set(true);
                                 System.out.println("[PlayerKernelProbe] SECOND LOGIN SUCCESS: server accepted "
                                         + success.name + " uuid=" + success.uuid);
                                 System.out.println("[PlayerKernelProbe] OFFLINE LOGIN PROBE PASS; entering CONFIGURATION.");
@@ -182,8 +187,14 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                 System.out.println("[PlayerKernelProbe] SECOND LOGIN DISCONNECT: " + disconnect.reason);
                                 ctx.close();
                             } else {
-                                System.out.println("[PlayerKernelProbe] SECOND backend packet: "
-                                        + packet.getClass().getName() + " (observed; no response required by this probe)");
+                                final int packetCount = unknownPacketCount.incrementAndGet();
+                                if (firstUnknownPacketLogged.compareAndSet(false, true)) {
+                                    System.out.println("[PlayerKernelProbe] SECOND UNHANDLED PACKET (first only): "
+                                            + packet.getClass().getName()
+                                            + "; currentRegistryState="
+                                            + secondaryConnectionRef.get().getServerVersion()
+                                            + "; further unhandled packets will be counted silently.");
+                                }
                             }
                         }
 
@@ -283,7 +294,9 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
 
                         secondBackend.eventLoop().schedule(() -> {
                             if (secondBackend.isOpen()) {
-                                System.out.println("[PlayerKernelProbe] SECOND LOGIN TIMEOUT; closing secondary channel.");
+                                System.out.println("[PlayerKernelProbe] SECOND PROBE DEADLINE; loginAccepted="
+                                        + loginAccepted.get() + ", unhandledPackets=" + unknownPacketCount.get()
+                                        + "; closing secondary channel.");
                                 secondBackend.close();
                             }
                         }, 20, TimeUnit.SECONDS);
