@@ -134,9 +134,15 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                         protected void channelRead0(final ChannelHandlerContext ctx, final Packet packet) {
                             if (playPhaseArmed.get() && firstPlayPacketLogged.compareAndSet(false, true)) {
                                 if (packet instanceof UnknownPacket unknown) {
+                                    final PacketRegistry registry = ctx.channel()
+                                            .attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get();
+                                    final MCPackets mappedType = registry == null ? null : MCPackets.getPacket(
+                                            registry.getConnectionState(), PacketDirection.CLIENTBOUND,
+                                            registry.getProtocolVersion(), unknown.packetId);
                                     System.out.println("[PlayerKernelProbe] SECOND PLAY PHASE PACKET RECEIVED: UnknownPacket id=0x"
-                                            + Integer.toHexString(unknown.packetId) + " bytes="
-                                            + (unknown.data == null ? -1 : unknown.data.length));
+                                            + Integer.toHexString(unknown.packetId) + " mappedType=" + mappedType
+                                            + " registered=" + isPacketTypeRegistered(registry, mappedType)
+                                            + " bytes=" + (unknown.data == null ? -1 : unknown.data.length));
                                 } else {
                                     System.out.println("[PlayerKernelProbe] SECOND PLAY PHASE PACKET RECEIVED: "
                                             + packet.getClass().getName());
