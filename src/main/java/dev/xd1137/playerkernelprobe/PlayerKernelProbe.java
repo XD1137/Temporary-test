@@ -150,7 +150,6 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                 loginAccepted.set(true);
                                 System.out.println("[PlayerKernelProbe] SECOND LOGIN SUCCESS: server accepted "
                                         + success.name + " uuid=" + success.uuid);
-                                dumpViaState("SECOND_AFTER_LOGIN", secondaryConnectionRef.get());
                                 System.out.println("[PlayerKernelProbe] OFFLINE LOGIN PROBE PASS; entering CONFIGURATION.");
                                 ctx.writeAndFlush(new C2SLoginAcknowledgedPacket()).addListener(f -> {
                                     if (f.isSuccess()) {
@@ -247,7 +246,6 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                         System.out.println("[PlayerKernelProbe] Secondary backend connected; sharedClientChannel="
                                 + (secondary.getC2P() == clientChannel)
                                 + ", primarySessionUnchanged=" + (ProxyConnection.fromChannel(clientChannel) == primary));
-                        dumpViaState("SECOND_AFTER_CONNECT", secondary);
 
                         String handshakeHost = backendAddress.getHostString();
                         int handshakePort = backendAddress.getPort();
