@@ -9,6 +9,7 @@ import net.raphimc.netminecraft.constants.ConnectionState;
 import net.raphimc.netminecraft.constants.IntendedState;
 import net.raphimc.netminecraft.constants.MCPipeline;
 import net.raphimc.netminecraft.packet.Packet;
+import net.raphimc.netminecraft.packet.UnknownPacket;
 import net.raphimc.netminecraft.packet.impl.handshaking.C2SHandshakingClientIntentionPacket;
 import net.raphimc.netminecraft.packet.impl.login.C2SLoginHelloPacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginCompressionPacket;
@@ -26,6 +27,8 @@ import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigFinishConfigu
 import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigKeepAlivePacket;
 import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigSelectKnownPacksPacket;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import net.raphimc.viaproxy.ViaProxy;
 import net.raphimc.viaproxy.plugins.ViaProxyPlugin;
 import net.raphimc.viaproxy.plugins.events.ClientLoggedInEvent;
@@ -122,9 +125,13 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
              */
             final java.util.concurrent.atomic.AtomicReference<ProxyConnection> secondaryConnectionRef =
                     new java.util.concurrent.atomic.AtomicReference<>();
+            final AtomicInteger unhandledPacketCount = new AtomicInteger();
             final AtomicInteger unknownPacketCount = new AtomicInteger();
             final AtomicBoolean firstUnknownPacketLogged = new AtomicBoolean();
             final AtomicBoolean loginAccepted = new AtomicBoolean();
+            final AtomicBoolean playPhaseArmed = new AtomicBoolean();
+            final AtomicBoolean firstPlayPacketLogged = new AtomicBoolean();
+            final Map<String, AtomicInteger> unhandledPacketTypes = new ConcurrentHashMap<>();
             final ProxyConnection secondary = new ProxyConnection(
                     new Proxy2ServerChannelInitializer(() -> new SimpleChannelInboundHandler<Packet>() {
                         @Override
@@ -136,6 +143,16 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
 
                         @Override
                         protected void channelRead0(final ChannelHandlerContext ctx, final Packet packet) {
+                            if (playPhaseArmed.get() && firstPlayPacketLogged.compareAndSet(false, true)) {
+                                if (packet instanceof UnknownPacket unknown) {
+                                    System.out.println("[PlayerKernelProbe] SECOND PLAY PHASE PACKET RECEIVED: UnknownPacket id=0x"
+                                            + Integer.toHexString(unknown.packetId) + " bytes="
+                                            + (unknown.data == null ? -1 : unknown.data.length));
+                                } else {
+                                    System.out.println("[PlayerKernelProbe] SECOND PLAY PHASE PACKET RECEIVED: "
+                                            + packet.getClass().getName());
+                                }
+                            }
                             if (packet instanceof S2CLoginCompressionPacket compression) {
                                 ctx.channel().attr(MCPipeline.COMPRESSION_THRESHOLD_ATTRIBUTE_KEY)
                                         .set(compression.compressionThreshold);
@@ -174,6 +191,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                 ctx.writeAndFlush(new C2SConfigFinishConfigurationPacket()).addListener(f -> {
                                     if (f.isSuccess()) {
                                         secondaryConnectionRef.get().setP2sConnectionState(ConnectionState.PLAY);
+                                        playPhaseArmed.set(true);
                                         System.out.println("[PlayerKernelProbe] SECOND CONFIG FINISH ACK SENT; registry state=PLAY; awaiting first PLAY packet.");
                                     } else {
                                         System.out.println("[PlayerKernelProbe] SECOND CONFIG FINISH ACK FAILED: " + f.cause());
@@ -187,11 +205,21 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                 System.out.println("[PlayerKernelProbe] SECOND LOGIN DISCONNECT: " + disconnect.reason);
                                 ctx.close();
                             } else {
-                                final int packetCount = unknownPacketCount.incrementAndGet();
+                                unhandledPacketCount.incrementAndGet();
+                                final String packetDescription;
+                                if (packet instanceof UnknownPacket unknown) {
+                                    unknownPacketCount.incrementAndGet();
+                                    packetDescription = "UnknownPacket[id=0x" + Integer.toHexString(unknown.packetId)
+                                            + ",bytes=" + (unknown.data == null ? -1 : unknown.data.length) + "]";
+                                } else {
+                                    packetDescription = packet.getClass().getName();
+                                }
+                                unhandledPacketTypes.computeIfAbsent(packetDescription, ignored -> new AtomicInteger())
+                                        .incrementAndGet();
                                 if (firstUnknownPacketLogged.compareAndSet(false, true)) {
                                     System.out.println("[PlayerKernelProbe] SECOND UNHANDLED PACKET (first only): "
-                                            + packet.getClass().getName()
-                                            + "; further unhandled packets will be counted silently.");
+                                            + packetDescription
+                                            + "; subsequent packets are counted by type without per-packet logging.");
                                 }
                             }
                         }
@@ -293,7 +321,10 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                         secondBackend.eventLoop().schedule(() -> {
                             if (secondBackend.isOpen()) {
                                 System.out.println("[PlayerKernelProbe] SECOND PROBE DEADLINE; loginAccepted="
-                                        + loginAccepted.get() + ", unhandledPackets=" + unknownPacketCount.get()
+                                        + loginAccepted.get() + ", playPacketReceived=" + firstPlayPacketLogged.get()
+                                        + ", unhandledPacketCount=" + unhandledPacketCount.get()
+                                        + ", unknownPacketCount=" + unknownPacketCount.get()
+                                        + ", unhandledByType=" + unhandledPacketTypes
                                         + "; closing secondary channel.");
                                 secondBackend.close();
                             }
