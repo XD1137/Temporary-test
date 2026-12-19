@@ -171,6 +171,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                 ctx.writeAndFlush(new C2SConfigFinishConfigurationPacket()).addListener(f -> {
                                     if (f.isSuccess()) {
                                         secondaryConnectionRef.get().setP2sConnectionState(ConnectionState.PLAY);
+                                        enablePacketTrace(ctx.channel());
                                         playPhaseArmed.set(true);
                                         dumpViaState("SECOND_AFTER_CONFIG", secondaryConnectionRef.get());
                                         System.out.println("[PlayerKernelProbe] SECOND CONFIG FINISH ACK SENT; registry state=PLAY; awaiting first PLAY packet.");
@@ -327,13 +328,23 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
         }
     }
 
+    private static void enablePacketTrace(final Channel channel) {
+        for (ChannelHandler handler : channel.pipeline().toMap().values()) {
+            if (handler instanceof PacketTraceHandler traceHandler) {
+                traceHandler.enabled = true;
+            }
+        }
+        System.out.println("[PlayerKernelProbe] PLAY packet tracing enabled.");
+    }
+
     private static final class PacketTraceHandler extends ChannelInboundHandlerAdapter {
         private final String label;
         private final AtomicInteger logged = new AtomicInteger();
+        private volatile boolean enabled;
         private PacketTraceHandler(final String label) { this.label = label; }
         @Override
         public void channelRead(final ChannelHandlerContext ctx, final Object msg) throws Exception {
-            if (msg instanceof ByteBuf buffer && this.logged.getAndIncrement() < 4) {
+            if (this.enabled && msg instanceof ByteBuf buffer && this.logged.getAndIncrement() < 8) {
                 final int length = buffer.readableBytes();
                 final int previewLength = Math.min(length, 12);
                 final StringBuilder hex = new StringBuilder(previewLength * 3);
