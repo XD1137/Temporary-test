@@ -208,6 +208,8 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                         ctx.close();
                                     }
                                 });
+                            } else if (packet instanceof S2CLoginPlayPacket) {
+                                // Successfully decoded and retained above; no response is required.
                             } else if (packet instanceof S2CPlayKeepAlivePacket keepAlive) {
                                 ctx.writeAndFlush(new C2SPlayKeepAlivePacket(keepAlive.id));
                             } else if (packet instanceof S2CConfigDisconnectPacket disconnect) {
