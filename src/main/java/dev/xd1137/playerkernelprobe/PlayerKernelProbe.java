@@ -11,6 +11,8 @@ import io.netty.channel.SimpleChannelInboundHandler;
 import net.raphimc.netminecraft.constants.ConnectionState;
 import net.raphimc.netminecraft.constants.IntendedState;
 import net.raphimc.netminecraft.constants.MCPipeline;
+import net.raphimc.netminecraft.constants.MCPackets;
+import net.raphimc.netminecraft.constants.PacketDirection;
 import net.raphimc.netminecraft.packet.Packet;
 import net.raphimc.netminecraft.packet.UnknownPacket;
 import net.raphimc.netminecraft.packet.impl.handshaking.C2SHandshakingClientIntentionPacket;
@@ -20,6 +22,9 @@ import net.raphimc.netminecraft.packet.impl.login.S2CLoginDisconnectPacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginGameProfilePacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginHelloPacket;
 import net.raphimc.netminecraft.packet.impl.login.C2SLoginAcknowledgedPacket;
+import net.raphimc.netminecraft.packet.impl.play.C2SPlayKeepAlivePacket;
+import net.raphimc.netminecraft.packet.impl.play.S2CPlayKeepAlivePacket;
+import net.raphimc.netminecraft.packet.registry.PacketRegistry;
 import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigCookieResponsePacket;
 import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigFinishConfigurationPacket;
 import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigKeepAlivePacket;
@@ -180,6 +185,8 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                         ctx.close();
                                     }
                                 });
+                            } else if (packet instanceof S2CPlayKeepAlivePacket keepAlive) {
+                                ctx.writeAndFlush(new C2SPlayKeepAlivePacket(keepAlive.id));
                             } else if (packet instanceof S2CConfigDisconnectPacket disconnect) {
                                 System.out.println("[PlayerKernelProbe] SECOND CONFIG DISCONNECT: " + disconnect.reason);
                                 ctx.close();
@@ -191,7 +198,14 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                 final String packetDescription;
                                 if (packet instanceof UnknownPacket unknown) {
                                     unknownPacketCount.incrementAndGet();
+                                    final PacketRegistry registry = ctx.channel()
+                                            .attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get();
+                                    final MCPackets mappedType = registry == null ? null : MCPackets.getPacket(
+                                            registry.getConnectionState(), PacketDirection.CLIENTBOUND,
+                                            registry.getProtocolVersion(), unknown.packetId);
                                     packetDescription = "UnknownPacket[id=0x" + Integer.toHexString(unknown.packetId)
+                                            + ",mappedType=" + mappedType
+                                            + ",registered=" + isPacketTypeRegistered(registry, mappedType)
                                             + ",bytes=" + (unknown.data == null ? -1 : unknown.data.length) + "]";
                                 } else {
                                     packetDescription = packet.getClass().getName();
@@ -302,6 +316,19 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
         } catch (Throwable throwable) {
             System.out.println("[PlayerKernelProbe] SECOND LOGIN PROBE FAILED: " + throwable);
             throwable.printStackTrace();
+        }
+    }
+
+    private static boolean isPacketTypeRegistered(final PacketRegistry registry, final MCPackets packetType) {
+        if (registry == null || packetType == null) return false;
+        try {
+            final Field packetMapField = Class.forName(
+                    "net.raphimc.netminecraft.packet.registry.PacketRegistryImpl").getDeclaredField("registry");
+            packetMapField.setAccessible(true);
+            final Object packetMap = packetMapField.get(registry);
+            return packetMap instanceof Map<?, ?> map && map.containsKey(packetType);
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
