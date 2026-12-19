@@ -15,6 +15,17 @@ import net.raphimc.netminecraft.packet.impl.login.S2CLoginCompressionPacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginDisconnectPacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginGameProfilePacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginHelloPacket;
+import net.raphimc.netminecraft.packet.impl.login.C2SLoginAcknowledgedPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigCookieResponsePacket;
+import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigFinishConfigurationPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigKeepAlivePacket;
+import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigSelectKnownPacksPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigCookieRequestPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigDisconnectPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigFinishConfigurationPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigKeepAlivePacket;
+import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigSelectKnownPacksPacket;
+import java.util.List;
 import net.raphimc.viaproxy.ViaProxy;
 import net.raphimc.viaproxy.plugins.ViaProxyPlugin;
 import net.raphimc.viaproxy.plugins.events.ClientLoggedInEvent;
@@ -108,6 +119,8 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
              * Do not call setClientVersion(): it mutates the packet registry on the shared client channel.
              * Only the secondary ProxyConnection's private clientVersion field is initialized.
              */
+            final java.util.concurrent.atomic.AtomicReference<ProxyConnection> secondaryConnectionRef =
+                    new java.util.concurrent.atomic.AtomicReference<>();
             final ProxyConnection secondary = new ProxyConnection(
                     new Proxy2ServerChannelInitializer(() -> new SimpleChannelInboundHandler<Packet>() {
                         @Override
@@ -132,15 +145,45 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                             } else if (packet instanceof S2CLoginGameProfilePacket success) {
                                 System.out.println("[PlayerKernelProbe] SECOND LOGIN SUCCESS: server accepted "
                                         + success.name + " uuid=" + success.uuid);
-                                System.out.println("[PlayerKernelProbe] OFFLINE LOGIN PROBE PASS.");
+                                System.out.println("[PlayerKernelProbe] OFFLINE LOGIN PROBE PASS; entering CONFIGURATION.");
+                                ctx.writeAndFlush(new C2SLoginAcknowledgedPacket()).addListener(f -> {
+                                    if (f.isSuccess()) {
+                                        secondaryConnectionRef.get().setP2sConnectionState(ConnectionState.CONFIGURATION);
+                                        System.out.println("[PlayerKernelProbe] SECOND LOGIN ACK SENT; registry state=CONFIGURATION");
+                                    } else {
+                                        System.out.println("[PlayerKernelProbe] SECOND LOGIN ACK FAILED: " + f.cause());
+                                        ctx.close();
+                                    }
+                                });
+                            } else if (packet instanceof S2CConfigSelectKnownPacksPacket knownPacks) {
+                                System.out.println("[PlayerKernelProbe] SECOND CONFIG KNOWN PACKS REQUEST: count="
+                                        + (knownPacks.knownPacks == null ? 0 : knownPacks.knownPacks.size()));
+                                ctx.writeAndFlush(new C2SConfigSelectKnownPacksPacket(List.of()));
+                            } else if (packet instanceof S2CConfigCookieRequestPacket cookieRequest) {
+                                System.out.println("[PlayerKernelProbe] SECOND CONFIG COOKIE REQUEST: " + cookieRequest.key);
+                                ctx.writeAndFlush(new C2SConfigCookieResponsePacket(cookieRequest.key, null));
+                            } else if (packet instanceof S2CConfigKeepAlivePacket keepAlive) {
+                                ctx.writeAndFlush(new C2SConfigKeepAlivePacket(keepAlive.id));
+                            } else if (packet instanceof S2CConfigFinishConfigurationPacket) {
+                                System.out.println("[PlayerKernelProbe] SECOND CONFIG FINISH received; acknowledging.");
+                                ctx.writeAndFlush(new C2SConfigFinishConfigurationPacket()).addListener(f -> {
+                                    if (f.isSuccess()) {
+                                        secondaryConnectionRef.get().setP2sConnectionState(ConnectionState.PLAY);
+                                        System.out.println("[PlayerKernelProbe] SECOND CONFIGURATION COMPLETE; registry state=PLAY");
+                                    } else {
+                                        System.out.println("[PlayerKernelProbe] SECOND CONFIG FINISH ACK FAILED: " + f.cause());
+                                        ctx.close();
+                                    }
+                                });
+                            } else if (packet instanceof S2CConfigDisconnectPacket disconnect) {
+                                System.out.println("[PlayerKernelProbe] SECOND CONFIG DISCONNECT: " + disconnect.reason);
                                 ctx.close();
                             } else if (packet instanceof S2CLoginDisconnectPacket disconnect) {
                                 System.out.println("[PlayerKernelProbe] SECOND LOGIN DISCONNECT: " + disconnect.reason);
                                 ctx.close();
                             } else {
-                                System.out.println("[PlayerKernelProbe] SECOND LOGIN PACKET: "
-                                        + packet.getClass().getName() + " (not handled by this probe)");
-                                ctx.close();
+                                System.out.println("[PlayerKernelProbe] SECOND backend packet: "
+                                        + packet.getClass().getName() + " (observed; no response required by this probe)");
                             }
                         }
 
@@ -158,6 +201,8 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                     }),
                     clientChannel
             );
+
+            secondaryConnectionRef.set(secondary);
 
             final Field clientVersionField = ProxyConnection.class.getDeclaredField("clientVersion");
             clientVersionField.setAccessible(true);
