@@ -56,6 +56,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.io.IOException;
 
 public final class PlayerKernelProbe extends ViaProxyPlugin {
 
@@ -125,6 +127,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                         @Override
                         public void channelActive(final ChannelHandlerContext ctx) throws Exception {
                             installPacketTrace(ctx.channel());
+                            registerSecondaryLoginPacket(ctx.channel());
                             super.channelActive(ctx);
                             System.out.println("[PlayerKernelProbe] SECOND backend active: id="
                                     + ctx.channel().id().asShortText() + " remote=" + ctx.channel().remoteAddress());
@@ -143,6 +146,20 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                             + Integer.toHexString(unknown.packetId) + " mappedType=" + mappedType
                                             + " registered=" + isPacketTypeRegistered(registry, mappedType)
                                             + " bytes=" + (unknown.data == null ? -1 : unknown.data.length));
+                                } else if (packet instanceof S2CLoginPlayPacket login) {
+                                    System.out.println("[PlayerKernelProbe] SECOND PLAY LOGIN DECODED: entityId="
+                                            + login.entityId + ", hardcore=" + login.hardcore
+                                            + ", dimensions=" + login.dimensionNames
+                                            + ", maxPlayers=" + login.maxPlayers
+                                            + ", viewDistance=" + login.viewDistance
+                                            + ", simulationDistance=" + login.simulationDistance
+                                            + ", dimension=" + login.dimensionName
+                                            + ", dimensionType=" + login.dimensionType
+                                            + ", gameMode=" + login.gameMode
+                                            + ", previousGameMode=" + login.previousGameMode
+                                            + ", onlineMode=" + login.onlineMode
+                                            + ", enforcesSecureChat=" + login.enforcesSecureChat
+                                            + ", unreadBytes=" + login.unreadBytes);
                                 } else {
                                     System.out.println("[PlayerKernelProbe] SECOND PLAY PHASE PACKET RECEIVED: "
                                             + packet.getClass().getName());
@@ -335,6 +352,136 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
             return packetMap instanceof Map<?, ?> map && map.containsKey(packetType);
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /**
+     * NetMinecraft currently maps the 26.3 S2C_LOGIN packet ID but its default
+     * registry has no decoder. Register an isolated decoder on this secondary
+     * channel's registry only; never touch the primary channel registry.
+     */
+    private static void registerSecondaryLoginPacket(final Channel channel) {
+        try {
+            final PacketRegistry registry = channel.attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get();
+            if (registry == null || registry.getProtocolVersion() != 777) {
+                System.out.println("[PlayerKernelProbe] SECOND S2C_LOGIN decoder not installed: "
+                        + "expected protocol 777, registry=" + registry);
+                return;
+            }
+            final Class<?> registryImpl = Class.forName(
+                    "net.raphimc.netminecraft.packet.registry.PacketRegistryImpl");
+            final Method register = registryImpl.getDeclaredMethod(
+                    "registerPacket", MCPackets.class, Supplier.class);
+            register.setAccessible(true);
+            final Supplier<Packet> decoder = S2CLoginPlayPacket::new;
+            register.invoke(registry, MCPackets.S2C_LOGIN, decoder);
+            System.out.println("[PlayerKernelProbe] SECOND S2C_LOGIN decoder registered: "
+                    + "protocol=" + registry.getProtocolVersion()
+                    + ", primaryRegistryUntouched="
+                    + (channel.attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get() == registry));
+        } catch (Throwable throwable) {
+            System.out.println("[PlayerKernelProbe] SECOND S2C_LOGIN decoder registration failed: " + throwable);
+        }
+    }
+
+    /**
+     * Minecraft Java 26.3 (protocol 777) Play Clientbound Login packet.
+     * Field order follows the 26.3 protocol definition, including the
+     * CommonPlayerSpawnInfo tail and the 26.2+ online-mode flags.
+     */
+    private static final class S2CLoginPlayPacket implements Packet {
+        private int entityId;
+        private boolean hardcore;
+        private List<String> dimensionNames = List.of();
+        private int maxPlayers;
+        private int viewDistance;
+        private int simulationDistance;
+        private boolean reducedDebugInfo;
+        private boolean enableRespawnScreen;
+        private boolean doLimitedCrafting;
+        private int dimensionType;
+        private String dimensionName;
+        private long hashedSeed;
+        private int gameMode;
+        private int previousGameMode;
+        private boolean debug;
+        private boolean flat;
+        private String deathDimension;
+        private long deathPosition;
+        private int portalCooldown;
+        private int seaLevel;
+        private boolean onlineMode;
+        private boolean enforcesSecureChat;
+        private int unreadBytes;
+
+        @Override
+        public void read(final ByteBuf in, final int protocolVersion) {
+            if (protocolVersion != 777) {
+                throw new IllegalArgumentException("S2C_LOGIN decoder only supports protocol 777, got " + protocolVersion);
+            }
+            this.entityId = in.readInt();
+            this.hardcore = in.readBoolean();
+            final int dimensionCount = readVarInt(in);
+            if (dimensionCount < 0 || dimensionCount > 4096) {
+                throw new IllegalArgumentException("Invalid dimension count: " + dimensionCount);
+            }
+            final java.util.ArrayList<String> dimensions = new java.util.ArrayList<>(dimensionCount);
+            for (int i = 0; i < dimensionCount; i++) dimensions.add(readString(in));
+            this.dimensionNames = List.copyOf(dimensions);
+            this.maxPlayers = readVarInt(in);
+            this.viewDistance = readVarInt(in);
+            this.simulationDistance = readVarInt(in);
+            this.reducedDebugInfo = in.readBoolean();
+            this.enableRespawnScreen = in.readBoolean();
+            this.doLimitedCrafting = in.readBoolean();
+            this.dimensionType = readVarInt(in);
+            this.dimensionName = readString(in);
+            this.hashedSeed = in.readLong();
+            this.gameMode = in.readUnsignedByte();
+            this.previousGameMode = in.readByte();
+            this.debug = in.readBoolean();
+            this.flat = in.readBoolean();
+            if (in.readBoolean()) {
+                this.deathDimension = readString(in);
+                this.deathPosition = in.readLong();
+            }
+            this.portalCooldown = readVarInt(in);
+            this.seaLevel = readVarInt(in);
+            this.onlineMode = in.readBoolean();
+            this.enforcesSecureChat = in.readBoolean();
+            this.unreadBytes = in.readableBytes();
+            if (this.unreadBytes != 0) {
+                throw new IllegalArgumentException("S2C_LOGIN protocol 777 decoder left "
+                        + this.unreadBytes + " unread bytes");
+            }
+        }
+
+        @Override
+        public void write(final ByteBuf out, final int protocolVersion) {
+            throw new UnsupportedOperationException("S2C_LOGIN is clientbound and this probe decoder is read-only");
+        }
+
+        private static int readVarInt(final ByteBuf in) {
+            int value = 0;
+            int position = 0;
+            byte current;
+            do {
+                if (position >= 35) throw new IllegalArgumentException("VarInt is too big");
+                current = in.readByte();
+                value |= (current & 0x7F) << position;
+                position += 7;
+            } while ((current & 0x80) != 0);
+            return value;
+        }
+
+        private static String readString(final ByteBuf in) {
+            final int length = readVarInt(in);
+            if (length < 0 || length > in.readableBytes() || length > 32767 * 4) {
+                throw new IllegalArgumentException("Invalid string byte length: " + length);
+            }
+            final byte[] bytes = new byte[length];
+            in.readBytes(bytes);
+            return new String(bytes, StandardCharsets.UTF_8);
         }
     }
 
