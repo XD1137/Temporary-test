@@ -333,7 +333,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                         secondBackend.eventLoop().schedule(() -> {
                             if (secondBackend.isOpen()) {
                                 System.out.println("[PlayerKernelProbe] Probe summary: loginAccepted="
-                                        + loginAccepted.get() + ", firstPlayPacketReceived=" + firstPlayPacketLogged.get()
+                                        + loginAccepted.get() + ", firstPlayPacketReceived=" + (firstPlayPacketCount.get() > 0)
                                         + ", unhandledPackets=" + unhandledPacketCount.get()
                                         + ", unknownPackets=" + unknownPacketCount.get()
                                         + ". Closing secondary channel.");
