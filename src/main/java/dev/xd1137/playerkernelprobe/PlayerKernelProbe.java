@@ -169,7 +169,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                 ctx.writeAndFlush(new C2SConfigFinishConfigurationPacket()).addListener(f -> {
                                     if (f.isSuccess()) {
                                         secondaryConnectionRef.get().setP2sConnectionState(ConnectionState.PLAY);
-                                        System.out.println("[PlayerKernelProbe] SECOND CONFIGURATION COMPLETE; registry state=PLAY");
+                                        System.out.println("[PlayerKernelProbe] SECOND CONFIG FINISH ACK SENT; registry state=PLAY; awaiting first PLAY packet.");
                                     } else {
                                         System.out.println("[PlayerKernelProbe] SECOND CONFIG FINISH ACK FAILED: " + f.cause());
                                         ctx.close();
