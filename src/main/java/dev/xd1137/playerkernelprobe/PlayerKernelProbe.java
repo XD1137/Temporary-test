@@ -69,29 +69,9 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
         final Channel clientChannel = connection.getC2P();
         final Channel backendChannel = connection.getChannel();
 
-        System.out.println("[PlayerKernelProbe] ===== PRIMARY SESSION =====");
-        printChannel("client->proxy", clientChannel);
-        printChannel("primary proxy->server", backendChannel);
-        System.out.println("[PlayerKernelProbe] primaryClientVersion=" + connection.getClientVersion());
-        System.out.println("[PlayerKernelProbe] primaryServerVersion=" + connection.getServerVersion());
-        System.out.println("[PlayerKernelProbe] primaryGameProfile="
-                + (connection.getGameProfile() == null ? "null" : connection.getGameProfile().id() + "/" + connection.getGameProfile().name()));
-        System.out.println("[PlayerKernelProbe] primaryLoginHello="
-                + (connection.getLoginHelloPacket() == null ? "null" : connection.getLoginHelloPacket().name));
-        System.out.println("[PlayerKernelProbe] primaryUserOptionsType="
-                + (connection.getUserOptions() == null ? "null" : connection.getUserOptions().getClass().getName()));
-        dumpViaState("PRIMARY", connection);
-
-        System.out.println("[PlayerKernelProbe] ===== CONSTRUCTOR API =====");
-        for (Constructor<?> constructor : ProxyConnection.class.getConstructors()) {
-            System.out.println("[PlayerKernelProbe] " + constructor);
-        }
-        System.out.println("[PlayerKernelProbe] ===== CONNECTION API =====");
-        Arrays.stream(ProxyConnection.class.getMethods())
-                .filter(method -> method.getName().matches(
-                        "initialize|connectToServer|getC2P|getChannel|getUserConnection|setUserConnection|getClientVersion|getServerVersion|setClientVersion|setP2sConnectionState|setLoginHelloPacket|setGameProfile"))
-                .sorted(Comparator.comparing(Method::getName))
-                .forEach(method -> System.out.println("[PlayerKernelProbe] " + method));
+        System.out.println("[PlayerKernelProbe] Primary connected; clientVersion="
+                + connection.getClientVersion().getOriginalVersion()
+                + ", serverVersion=" + connection.getServerVersion().getOriginalVersion());
 
         if (clientChannel != null && backendChannel != null && clientChannel != backendChannel) {
             startOfflineLoginProbe(connection);
@@ -135,7 +115,6 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
             final AtomicBoolean loginAccepted = new AtomicBoolean();
             final AtomicBoolean playPhaseArmed = new AtomicBoolean();
             final AtomicBoolean firstPlayPacketLogged = new AtomicBoolean();
-            final Map<String, AtomicInteger> unhandledPacketTypes = new ConcurrentHashMap<>();
             final ProxyConnection secondary = new ProxyConnection(
                     new Proxy2ServerChannelInitializer(() -> new SimpleChannelInboundHandler<Packet>() {
                         @Override
@@ -161,8 +140,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                             if (packet instanceof S2CLoginCompressionPacket compression) {
                                 ctx.channel().attr(MCPipeline.COMPRESSION_THRESHOLD_ATTRIBUTE_KEY)
                                         .set(compression.compressionThreshold);
-                                System.out.println("[PlayerKernelProbe] SECOND LOGIN COMPRESSION: threshold="
-                                        + compression.compressionThreshold);
+
                             } else if (packet instanceof S2CLoginHelloPacket encryptionRequest) {
                                 System.out.println("[PlayerKernelProbe] SECOND LOGIN REQUIRES SERVER AUTHENTICATION: "
                                         + "received encryption request; this probe is offline-mode only. "
@@ -184,16 +162,13 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                     }
                                 });
                             } else if (packet instanceof S2CConfigSelectKnownPacksPacket knownPacks) {
-                                System.out.println("[PlayerKernelProbe] SECOND CONFIG KNOWN PACKS REQUEST: count="
-                                        + (knownPacks.knownPacks == null ? 0 : knownPacks.knownPacks.size()));
                                 ctx.writeAndFlush(new C2SConfigSelectKnownPacksPacket(List.of()));
                             } else if (packet instanceof S2CConfigCookieRequestPacket cookieRequest) {
-                                System.out.println("[PlayerKernelProbe] SECOND CONFIG COOKIE REQUEST: " + cookieRequest.key);
                                 ctx.writeAndFlush(new C2SConfigCookieResponsePacket(cookieRequest.key, null));
                             } else if (packet instanceof S2CConfigKeepAlivePacket keepAlive) {
                                 ctx.writeAndFlush(new C2SConfigKeepAlivePacket(keepAlive.id));
                             } else if (packet instanceof S2CConfigFinishConfigurationPacket) {
-                                System.out.println("[PlayerKernelProbe] SECOND CONFIG FINISH received; acknowledging.");
+                                System.out.println("[PlayerKernelProbe] CONFIGURATION complete; entering PLAY.");
                                 ctx.writeAndFlush(new C2SConfigFinishConfigurationPacket()).addListener(f -> {
                                     if (f.isSuccess()) {
                                         secondaryConnectionRef.get().setP2sConnectionState(ConnectionState.PLAY);
@@ -221,8 +196,6 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                 } else {
                                     packetDescription = packet.getClass().getName();
                                 }
-                                unhandledPacketTypes.computeIfAbsent(packetDescription, ignored -> new AtomicInteger())
-                                        .incrementAndGet();
                                 if (firstUnknownPacketLogged.compareAndSet(false, true)) {
                                     System.out.println("[PlayerKernelProbe] SECOND UNHANDLED PACKET (first only): "
                                             + packetDescription
@@ -233,7 +206,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
 
                         @Override
                         public void channelInactive(final ChannelHandlerContext ctx) throws Exception {
-                            System.out.println("[PlayerKernelProbe] SECOND login backend inactive.");
+                            System.out.println("[PlayerKernelProbe] Secondary backend closed.");
                             super.channelInactive(ctx);
                         }
 
@@ -256,13 +229,7 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
             secondary.setLoginHelloPacket(loginHello);
             secondary.setGameProfile(probeProfile);
 
-            System.out.println("[PlayerKernelProbe] SECOND LOGIN probe created.");
-            System.out.println("[PlayerKernelProbe] secondarySharesClientChannel=" + (secondary.getC2P() == clientChannel));
-            System.out.println("[PlayerKernelProbe] primarySessionAttributeUnchanged="
-                    + (ProxyConnection.fromChannel(clientChannel) == primary));
-            System.out.println("[PlayerKernelProbe] secondaryOfflineName=" + probeName);
-            System.out.println("[PlayerKernelProbe] secondaryOfflineUuid=" + offlineUuid);
-            System.out.println("[PlayerKernelProbe] Connecting second backend to " + targetAddress);
+            System.out.println("[PlayerKernelProbe] Opening independent backend session to " + targetAddress + ".");
 
             clientChannel.closeFuture().addListener(ignored -> {
                 final Channel second = secondary.getChannel();
@@ -277,11 +244,10 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                         }
 
                         final Channel secondBackend = future.channel();
-                        System.out.println("[PlayerKernelProbe] SECOND LOGIN CONNECT SUCCEEDED.");
-                        printChannel("second proxy->server", secondBackend);
+                        System.out.println("[PlayerKernelProbe] Secondary backend connected; sharedClientChannel="
+                                + (secondary.getC2P() == clientChannel)
+                                + ", primarySessionUnchanged=" + (ProxyConnection.fromChannel(clientChannel) == primary));
                         dumpViaState("SECOND_AFTER_CONNECT", secondary);
-                        System.out.println("[PlayerKernelProbe] primarySessionAttributeUnchanged="
-                                + (ProxyConnection.fromChannel(clientChannel) == primary));
 
                         String handshakeHost = backendAddress.getHostString();
                         int handshakePort = backendAddress.getPort();
@@ -298,9 +264,8 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                                         handshakePort,
                                         IntendedState.LOGIN
                                 );
-                        System.out.println("[PlayerKernelProbe] Sending LOGIN handshake: protocol="
-                                + handshake.protocolVersion + " address=" + handshake.address + ":"
-                                + handshake.port + " name=" + probeName);
+                        System.out.println("[PlayerKernelProbe] Sending secondary LOGIN handshake (protocol="
+                                + handshake.protocolVersion + ").");
 
                         secondBackend.writeAndFlush(handshake).addListener((ChannelFutureListener) handshakeFuture -> {
                             if (!handshakeFuture.isSuccess()) {
@@ -311,13 +276,11 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
                             }
 
                             secondary.setP2sConnectionState(ConnectionState.LOGIN);
-                            System.out.println("[PlayerKernelProbe] SECOND LOGIN handshake accepted by Netty; "
-                                    + "secondary registry state=" + ConnectionState.LOGIN);
+                            System.out.println("[PlayerKernelProbe] Secondary LOGIN handshake sent.");
 
                             secondBackend.writeAndFlush(loginHello).addListener((ChannelFutureListener) helloFuture -> {
                                 if (helloFuture.isSuccess()) {
-                                    System.out.println("[PlayerKernelProbe] SECOND LOGIN HELLO SENT: "
-                                            + probeName + " uuid=" + offlineUuid);
+                                    System.out.println("[PlayerKernelProbe] Secondary login identity sent.");
                                 } else {
                                     System.out.println("[PlayerKernelProbe] SECOND LOGIN HELLO FAILED: "
                                             + helloFuture.cause());
@@ -328,12 +291,11 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
 
                         secondBackend.eventLoop().schedule(() -> {
                             if (secondBackend.isOpen()) {
-                                System.out.println("[PlayerKernelProbe] SECOND PROBE DEADLINE; loginAccepted="
-                                        + loginAccepted.get() + ", playPacketReceived=" + firstPlayPacketLogged.get()
-                                        + ", unhandledPacketCount=" + unhandledPacketCount.get()
-                                        + ", unknownPacketCount=" + unknownPacketCount.get()
-                                        + ", unhandledByType=" + unhandledPacketTypes
-                                        + "; closing secondary channel.");
+                                System.out.println("[PlayerKernelProbe] Probe summary: loginAccepted="
+                                        + loginAccepted.get() + ", firstPlayPacketReceived=" + firstPlayPacketLogged.get()
+                                        + ", unhandledPackets=" + unhandledPacketCount.get()
+                                        + ", unknownPackets=" + unknownPacketCount.get()
+                                        + ". Closing secondary channel.");
                                 secondBackend.close();
                             }
                         }, 20, TimeUnit.SECONDS);
@@ -347,11 +309,10 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
     private static void installPacketTrace(final Channel channel) {
         try {
             String viaHandlerName = null;
-            System.out.println("[PlayerKernelProbe] SECOND PIPELINE ORDER:");
             for (Map.Entry<String, ChannelHandler> entry : channel.pipeline().toMap().entrySet()) {
                 final String name = entry.getKey();
                 final ChannelHandler handler = entry.getValue();
-                System.out.println("[PlayerKernelProbe] PIPELINE " + name + " -> " + handler.getClass().getName());
+                System.out.println("[PlayerKernelProbe] Pipeline handler: " + name + " (" + handler.getClass().getSimpleName() + ")");
                 if (handler.getClass().getName().equals("net.raphimc.viaproxy.protocoltranslator.impl.ViaProxyViaCodec")) {
                     viaHandlerName = name;
                 }
@@ -374,9 +335,9 @@ public final class PlayerKernelProbe extends ViaProxyPlugin {
         private PacketTraceHandler(final String label) { this.label = label; }
         @Override
         public void channelRead(final ChannelHandlerContext ctx, final Object msg) throws Exception {
-            if (msg instanceof ByteBuf buffer && this.logged.getAndIncrement() < 12) {
+            if (msg instanceof ByteBuf buffer && this.logged.getAndIncrement() < 4) {
                 final int length = buffer.readableBytes();
-                final int previewLength = Math.min(length, 20);
+                final int previewLength = Math.min(length, 12);
                 final StringBuilder hex = new StringBuilder(previewLength * 3);
                 for (int i = 0; i < previewLength; i++) {
                     if (i > 0) hex.append(' ');
